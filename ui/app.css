@@ -208,3 +208,11 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px;
          border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; z-index: 60;
          box-shadow: 0 10px 30px rgba(0,0,0,.5); max-width: 640px; }
 #toast.bad { border-color: rgba(226,104,90,.5); }
+
+/* the mosque echo switch, above the recordings */
+.echo { display: flex; align-items: center; gap: 14px; padding: 13px 18px; margin-bottom: 14px; cursor: pointer; }
+.echo svg { width: 26px; height: 26px; flex: none; fill: none; stroke: var(--soft); stroke-width: 1.5;
+  stroke-linecap: round; stroke-linejoin: round; }
+.echo.on { border-color: rgba(63,174,140,.55); background: rgba(63,174,140,.09); }
+.echo.on svg { stroke: var(--accent); }
+.echo + .drop { height: calc(100% - 84px); min-height: 320px; }

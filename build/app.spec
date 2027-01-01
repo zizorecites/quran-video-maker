@@ -13,7 +13,7 @@ datas = [
     (str(ROOT / "ui"), "ui"),
 ]
 binaries = []
-hidden = ["quranvid", "listen", "english_map", "arabic_text", "qvm", "qvm.core",
+hidden = ["quranvid", "listen", "english_map", "arabic_text", "mosque_echo", "qvm", "qvm.core",
           "qvm.server", "qvm.native", "qvm.paths"]
 # (onnxruntime is left out on purpose: faster-whisper only uses it for a
 #  silence filter the app switches off - it saves about 60 MB)
@@ -61,8 +61,8 @@ if sys.platform == "darwin":
         bundle_identifier="com.zizorecites.quranvideomaker",
         info_plist={
             "CFBundleDisplayName": NAME,
-            "CFBundleShortVersionString": "1.0.2",
-            "CFBundleVersion": "1.0.2",
+            "CFBundleShortVersionString": "1.1.0",
+            "CFBundleVersion": "1.1.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "14.0",
             "NSHumanReadableCopyright": "by @zizorecites",

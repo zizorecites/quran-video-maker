@@ -72,7 +72,10 @@ def _clear_items():
 
 
 def _set_settings(changes):
+    was = bool(core.settings().get("mosque_echo"))
     s = core.save_settings(changes)
+    if bool(s.get("mosque_echo")) != was:
+        core.echo_switched(s["mosque_echo"])
     for it in core.ITEMS:
         core.refresh_done(it)
     return s

@@ -68,6 +68,18 @@ def selftest():
     got = core.q.audio_length(out)
     print("made a video with", many, "screens:", got, "s")
     assert abs(got - many) < 1
+    # mosque echo mode: the same length, louder than silence, and it rings on
+    import numpy as np
+    import mosque_echo
+    voice = work / "voice.wav"
+    core.q.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                "sine=frequency=330:duration=2,apad=whole_dur=6", str(voice)])
+    wet = mosque_echo.apply(core.q.FFMPEG, voice, work / "echo.flac", 6, hidden=core.q.HIDDEN)
+    assert abs(core.q.audio_length(wet) - 6) < 0.05
+    db = core.q.loudness(wet)
+    after = float(np.mean(db[int(2.5 / core.q.HOP):int(3.0 / core.q.HOP)]))
+    print("mosque echo half a second after the voice stops:", round(after), "dB")
+    assert after > -70
     # one engine-only listen check: the model is not downloaded on GitHub
     print("listener ready here:", core.model_ready())
     print("SELFTEST OK")

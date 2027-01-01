@@ -25,6 +25,7 @@ from . import native, paths
 sys.path.insert(0, str(paths.ENGINE))
 import english_map          # noqa: E402
 import listen               # noqa: E402
+import mosque_echo          # noqa: E402
 import quranvid as q        # noqa: E402
 
 LOCK = threading.RLock()
@@ -96,6 +97,7 @@ DEFAULTS = {
     "bg_name": None,
     "bg_blur": 0,
     "skip_done": True,
+    "mosque_echo": False,     # the one switch: make the voice sound like it's in a mosque
     "keep_awake": True,
     "arabic_size": 118,
     "english_size": 56,
@@ -551,6 +553,26 @@ def words_for(pid, lo, hi):
     return {"arabic": ar, "english": en, "ayah": ay}
 
 
+def echo_switched(on):
+    """
+    The mosque echo switch was flicked. Recordings on the list whose videos
+    were made with the other sound are ready to be made again.
+    """
+    for it in ITEMS:
+        if it["status"] in ("queued", "working"):
+            continue
+        it.pop("remake", None)
+        refresh_done(it)
+        if not any(it["made"].values()):
+            continue
+        p = load_project(project_id(it["path"]))
+        if bool((p or {}).get("echo")) != bool(on):
+            it["remake"] = True
+            if it["status"] in ("done", "skipped", "stopped", "failed"):
+                it["status"] = "ready"
+            refresh_done(it)
+
+
 def make_again(item_id):
     it = item_by_id(item_id)
     it["remake"] = True
@@ -824,13 +846,16 @@ def _make(it):
              "bg": "Making the video with your background",
              "own": "Making the video with your recording"}
     d = it.get("duration") or q.audio_length(src)
+    echo = bool(s.get("mosque_echo"))
     RUN["steps"] = [
         {"label": "Split it where you breathe", "state": "todo", "cost": 1},
         {"label": "Listened, one breath at a time", "state": "todo",
          "cost": 0 if reuse else _estimate(it) - len(kinds) * RATE["render"] * d},
         {"label": "Matched it to the mushaf", "state": "todo", "cost": 0.5},
         {"label": "Matched the English to each screen", "state": "todo", "cost": 0.5},
-    ] + [{"label": label[k], "state": "todo", "cost": RATE["render"] * d, "kind": k}
+    ] + ([{"label": "Added the mosque echo", "state": "todo", "cost": 1 + 0.03 * d}]
+         if echo else []) + [
+        {"label": label[k], "state": "todo", "cost": RATE["render"] * d, "kind": k}
          for k in kinds]
     _check()
 
@@ -893,6 +918,7 @@ def _make(it):
             "parts": parts, "doubts": doubts, "wave": wave,
             "size": list(output_size(*it["size"])) if it.get("size") else None,
             "outputs": (proj or {}).get("outputs", {}) if reuse else {},
+            "echo": bool((proj or {}).get("echo")),
             "created": (proj or {}).get("created", time.time())}
     save_project(proj)
 
@@ -916,9 +942,19 @@ def _make(it):
         return slides_for[size]
 
     Path(s["out_dir"]).mkdir(parents=True, exist_ok=True)
+    sound = src                                 # listening always uses the plain voice
     try:
+        if echo:
+            def echo_progress(f):
+                _step(4, "now", None, f)
+                _check()
+
+            _step(4, "now", None, 0.0)
+            sound = mosque_echo.apply(q.FFMPEG, src, work / "echo.flac", total,
+                                      progress=echo_progress, hidden=q.HIDDEN)
+            _step(4, "done", "done")
         for n, kind in enumerate(kinds):
-            i = 4 + n
+            i = 4 + int(echo) + n
             _step(i, "now", None, 0.0)
             size = (1920, 1080)
             background = None
@@ -939,7 +975,7 @@ def _make(it):
                 RUN["slide"] = media_url(files[min(k, len(files) - 1)])
 
             try:
-                made_at = q.build(src, files, spans, outs[kind], background=background,
+                made_at = q.build(sound, files, spans, outs[kind], background=background,
                                   progress=on_progress, cancel=lambda: RUN["stop"], size=size)
             except SystemExit:
                 if RUN["stop"]:
@@ -950,6 +986,7 @@ def _make(it):
             took = time.time() - t0
             RATE["render"] = 0.5 * RATE["render"] + 0.5 * took / max(1.0, total)
             proj["outputs"][kind] = str(made_at)
+            proj["echo"] = echo
             for old in paths.THUMBS.glob(f"{pid}_{kind}*"):
                 old.unlink(missing_ok=True)
             frame_of(made_at, max(0.0, min(total / 2, total - 0.5)), f"{pid}_{kind}_{int(time.time())}.jpg", 320)

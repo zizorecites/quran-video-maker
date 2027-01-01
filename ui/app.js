@@ -68,7 +68,7 @@
     if (running && view === "make") { view = "making"; lastSig = ""; }
     $$(".nav").forEach((n) => n.classList.toggle("on", n.dataset.view === (view === "making" ? "make" : view === "editor" ? "finished" : view)));
     const sig = JSON.stringify([view, view === "setup" ? S.setup : null,
-      (view === "make") ? [S.items, S.settings.bg_url, S.settings.skip_done] : null,
+      (view === "make") ? [S.items, S.settings.bg_url, S.settings.skip_done, S.settings.mosque_echo] : null,
       (view === "making") ? S.run : null]);
     if (sig !== lastSig) {
       lastSig = sig;
@@ -161,13 +161,23 @@
     return keys.filter((k) => !(S.settings.skip_done && it.made[k] && !it.again)).filter((k) => k !== "bg" || S.settings.bg_url);
   }
 
+  function echoCard() {
+    const on = S.settings.mosque_echo;
+    return `<label class="card echo ${on ? "on" : ""}">
+      <svg viewBox="0 0 24 24"><path d="M3 21V9.5M21 21V9.5M2 21h20M3 9.5 2.2 8 3 5l.8 3zM21 9.5 20.2 8 21 5l.8 3zM6 21v-7.5h12V21M6.5 13.500C6.500 9.500 12 8.500 12 5c0 3.500 5.500 4.500 5.500 8.500M10 21v-3a2 2 0 0 1 4 0v3"/></svg>
+      <div style="flex:1;min-width:0"><div style="font-weight:650">Mosque echo mode</div>
+      <div class="muted" style="font-size:12.5px">Makes your voice sound like you're reciting in a mosque.</div></div>
+      <span class="muted" style="font-size:12.5px">${on ? "On" : "Off"}</span>
+      <button class="toggle ${on ? "on" : ""}" data-act="echo" role="switch" aria-checked="${!!on}" aria-label="Mosque echo mode"></button></label>`;
+  }
+
   function renderMake(m) {
     const items = S.items;
     const s = S.settings;
     const bgSw = s.bg_url ? `background-image:url(${s.bg_url})` : "background:#222";
     if (!items.length) {
       m.innerHTML = `<div class="head"><div><h1>Make videos</h1><p>Add recordings. Each one becomes a video with the mushaf text and the English.</p></div></div>
-      <div class="content"><div class="drop" id="drop">
+      <div class="content">${echoCard()}<div class="drop" id="drop">
         <div class="icons">${ICON.audio}${ICON.video}</div>
         <div style="font-size:20px;font-weight:650">Drop recordings here</div>
         <div class="muted" style="max-width:520px">Audio: <b style="color:var(--ink)">MP3, M4A, WAV</b> &nbsp;·&nbsp; Video of you reciting: <b style="color:var(--ink)">MP4, MOV</b><br>Drop one, a few, or a whole folder.</div>
@@ -218,7 +228,7 @@
       const mins = Math.max(1, Math.round(secs / 60));
       m.innerHTML = `<div class="head"><div><h1>Make videos</h1><p>${items.length} recording${items.length > 1 ? "s" : ""} added. Tick the videos you want for each one.</p></div>
         <div class="right"><button class="btn ghost" data-act="clear">Clear list</button><button class="btn" data-act="files">+ Add more</button></div></div>
-        <div class="content"><div class="rows" id="drop">${rows}</div>
+        <div class="content">${echoCard()}<div class="rows" id="drop">${rows}</div>
         <div class="faint" style="text-align:center;margin-top:16px;font-size:12.5px">Drop more files anywhere in this window.</div></div>
         <div class="bar">${bgChip()}
           <label style="display:flex;gap:8px;align-items:center;margin-left:22px;cursor:pointer" class="muted"><button class="toggle ${s.skip_done ? "on" : ""}" data-act="skip"></button>Skip ones already made</label>
@@ -235,6 +245,7 @@
     $$("[data-act=pick]", m).forEach((b) => b.onclick = () => pickAyahs(S.items.find((i) => i.id === b.dataset.id)));
     $$("[data-act=again]", m).forEach((b) => b.onclick = () => api("make_again", { item_id: b.dataset.id }).then(app.refresh));
     $$("[data-act=skip]", m).forEach((b) => b.onclick = () => api("settings_set", { changes: { skip_done: !S.settings.skip_done } }).then(app.refresh));
+    $$("[data-act=echo]", m).forEach((b) => b.onclick = () => attempt(() => api("settings_set", { changes: { mosque_echo: !S.settings.mosque_echo } })).then(app.refresh));
     $$("[data-act=start]", m).forEach((b) => b.onclick = () => attempt(() => api("start")).then(() => go("making")));
     $$(".opt", m).forEach((o) => o.onclick = () => {
       if (o.classList.contains("off")) {
