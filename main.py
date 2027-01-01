@@ -91,14 +91,13 @@ def recordtest():
     few seconds of pretend microphone and camera through the app's own recorder.
     """
     import threading
-    if sys.platform == "win32":
-        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
-            "--use-fake-device-for-media-stream --use-fake-ui-for-media-stream "
-            "--autoplay-policy=no-user-gesture-required")
     from qvm import core, native, server
     core.setup_engine()
     httpd, url = server.serve()
     import webview
+    if sys.platform == "win32":              # the one setting that reaches Edge's own options
+        webview.settings["REMOTE_DEBUGGING_PORT"] = (
+            "0 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream")
     window = webview.create_window("recording test", url, width=1000, height=700)
     native.WINDOW = window
     result = {"ok": False}
