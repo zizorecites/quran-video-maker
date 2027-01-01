@@ -85,18 +85,89 @@ def selftest():
     print("SELFTEST OK")
 
 
+def recordtest():
+    """
+    Run on GitHub: open the real window on a real Mac and Windows, and record a
+    few seconds of pretend microphone and camera through the app's own recorder.
+    """
+    import threading
+    if sys.platform == "win32":
+        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+            "--use-fake-device-for-media-stream --use-fake-ui-for-media-stream "
+            "--autoplay-policy=no-user-gesture-required")
+    from qvm import core, native, server
+    core.setup_engine()
+    httpd, url = server.serve()
+    import webview
+    window = webview.create_window("recording test", url, width=1000, height=700)
+    native.WINDOW = window
+    result = {"ok": False}
+
+    def go():
+        try:
+            window.events.loaded.wait(60)
+            if sys.platform == "darwin":
+                from PyObjCTools import AppHelper
+                from webview.platforms.cocoa import BrowserView
+
+                def pretend():
+                    prefs = BrowserView.instances[window.uid].webview.configuration().preferences()
+                    prefs.setValue_forKey_(True, "mockCaptureDevicesEnabled")
+                    prefs.setValue_forKey_(False, "mockCaptureDevicesPromptEnabled")
+                AppHelper.callAfter(pretend)
+                time.sleep(1)
+            print("window:", window.evaluate_js(
+                "JSON.stringify([isSecureContext, !!navigator.mediaDevices, !!window.MediaRecorder, navigator.userAgent])"))
+            for kind in ("audio", "video"):
+                window.evaluate_js("""
+                    window.__out = "";
+                    (async () => {
+                        const s = await app.recorder.open("KIND");
+                        const t = await app.recorder.start(s, "KIND");
+                        await new Promise((r) => setTimeout(r, 4000));
+                        const d = await t.stop();
+                        s.getTracks().forEach((x) => x.stop());
+                        window.__out = JSON.stringify({ type: t.mimeType, ...d });
+                    })().catch((e) => (window.__out = "FAILED " + e.name + ": " + e.message));
+                    0""".replace("KIND", kind))
+                out = ""
+                for _ in range(120):
+                    time.sleep(0.5)
+                    out = window.evaluate_js("window.__out") or ""
+                    if out:
+                        break
+                print(kind, out or "no answer")
+                import json
+                d = json.loads(out)
+                assert d["duration"] > 2.5 and d["video"] == (kind == "video")
+            result["ok"] = True
+        except BaseException:
+            import traceback
+            traceback.print_exc()
+        finally:
+            window.destroy()
+
+    threading.Timer(240, lambda: os._exit(3)).start()
+    threading.Thread(target=go, daemon=True).start()
+    webview.start()
+    print("RECORDING OK" if result["ok"] else "RECORDING FAILED", flush=True)
+    os._exit(0 if result["ok"] else 1)
+
+
 def main():
     args = sys.argv[1:]
     here = Path(__file__).resolve().parent
     if not getattr(sys, "frozen", False):
         sys.path.insert(0, str(here))
-    if "--selftest" in args:
+    if "--selftest" in args or "--recordtest" in args:
         # a built app may have no console, so the result also goes to a file
         log_path = os.environ.get("QVM_SELFTEST_LOG")
         if log_path or sys.stdout is None:
             log = open(log_path or "selftest.txt", "w", encoding="utf-8", buffering=1)
             sys.stdout = sys.stderr = log
         try:
+            if "--recordtest" in args:
+                recordtest()
             selftest()
         except BaseException:
             import traceback

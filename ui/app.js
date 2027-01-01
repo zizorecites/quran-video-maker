@@ -68,7 +68,7 @@
     if (running && view === "make") { view = "making"; lastSig = ""; }
     $$(".nav").forEach((n) => n.classList.toggle("on", n.dataset.view === (view === "making" ? "make" : view === "editor" ? "finished" : view)));
     const sig = JSON.stringify([view, view === "setup" ? S.setup : null,
-      (view === "make") ? [S.items, S.settings.bg_url, S.settings.skip_done, S.settings.mosque_echo] : null,
+      (view === "make") ? [S.items, S.settings.bg_url, S.settings.skip_done, S.settings.mosque_echo, S.echo] : null,
       (view === "making") ? S.run : null]);
     if (sig !== lastSig) {
       lastSig = sig;
@@ -161,14 +161,19 @@
     return keys.filter((k) => !(S.settings.skip_done && it.made[k] && !it.again)).filter((k) => k !== "bg" || S.settings.bg_url);
   }
 
+  const echoText = (v) => `${v}${+v === S.echo.best ? " · recommended" : ""}`;
   function echoCard() {
     const on = S.settings.mosque_echo;
-    return `<label class="card echo ${on ? "on" : ""}">
+    const { amount, best } = S.echo;
+    return `<div class="card echo ${on ? "on" : ""}"><label>
       <svg viewBox="0 0 24 24"><path d="M3 21V9.5M21 21V9.5M2 21h20M3 9.5 2.2 8 3 5l.8 3zM21 9.5 20.2 8 21 5l.8 3zM6 21v-7.5h12V21M6.5 13.500C6.500 9.500 12 8.500 12 5c0 3.500 5.500 4.500 5.500 8.500M10 21v-3a2 2 0 0 1 4 0v3"/></svg>
       <div style="flex:1;min-width:0"><div style="font-weight:650">Mosque echo mode</div>
       <div class="muted" style="font-size:12.5px">Makes your voice sound like you're reciting in a mosque.</div></div>
       <span class="muted" style="font-size:12.5px">${on ? "On" : "Off"}</span>
-      <button class="toggle ${on ? "on" : ""}" data-act="echo" role="switch" aria-checked="${!!on}" aria-label="Mosque echo mode"></button></label>`;
+      <button class="toggle ${on ? "on" : ""}" data-act="echo" role="switch" aria-checked="${!!on}" aria-label="Mosque echo mode"></button></label>
+      ${on ? `<div class="amount"><span class="muted">Less echo</span>
+        <div class="range"><input type="range" data-act="amount" min="5" max="100" step="5" value="${amount}" aria-label="How much echo"><i style="left:${(best - 5) / 95 * 100}%"></i></div>
+        <span class="muted">More echo</span><span class="val" id="echo-val">${echoText(amount)}</span></div>` : ""}</div>`;
   }
 
   function renderMake(m) {
@@ -181,7 +186,7 @@
         <div class="icons">${ICON.audio}${ICON.video}</div>
         <div style="font-size:20px;font-weight:650">Drop recordings here</div>
         <div class="muted" style="max-width:520px">Audio: <b style="color:var(--ink)">MP3, M4A, WAV</b> &nbsp;·&nbsp; Video of you reciting: <b style="color:var(--ink)">MP4, MOV</b><br>Drop one, a few, or a whole folder.</div>
-        <div style="display:flex;gap:10px;margin-top:6px"><button class="btn primary" data-act="files">Choose files…</button><button class="btn" data-act="folder">Choose a folder…</button></div>
+        <div style="display:flex;gap:10px;margin-top:6px"><button class="btn primary" data-act="files">Choose files…</button><button class="btn" data-act="folder">Choose a folder…</button><button class="btn" data-act="record"><span class="dot"></span>Record now</button></div>
         <div class="faint" style="font-size:12.5px;margin-top:10px">Name files like <b class="muted">Mulk7-12.mp3</b> or <b class="muted">Qadr.mp3</b> and it knows the ayahs.</div>
       </div></div>
       <div class="bar">${bgChip()}<div style="margin-left:auto" class="faint">No recordings yet</div><button class="btn primary big" disabled>Make videos</button></div>`;
@@ -227,7 +232,7 @@
       }).join("");
       const mins = Math.max(1, Math.round(secs / 60));
       m.innerHTML = `<div class="head"><div><h1>Make videos</h1><p>${items.length} recording${items.length > 1 ? "s" : ""} added. Tick the videos you want for each one.</p></div>
-        <div class="right"><button class="btn ghost" data-act="clear">Clear list</button><button class="btn" data-act="files">+ Add more</button></div></div>
+        <div class="right"><button class="btn ghost" data-act="clear">Clear list</button><button class="btn" data-act="record"><span class="dot"></span>Record</button><button class="btn" data-act="files">+ Add more</button></div></div>
         <div class="content">${echoCard()}<div class="rows" id="drop">${rows}</div>
         <div class="faint" style="text-align:center;margin-top:16px;font-size:12.5px">Drop more files anywhere in this window.</div></div>
         <div class="bar">${bgChip()}
@@ -236,6 +241,7 @@
           <div class="faint" style="font-size:12px">${needs ? `${needs} still need${needs > 1 ? "" : "s"} ayahs` : total ? `about ${mins} minute${mins > 1 ? "s" : ""}` : "nothing to make"}</div></div>
           <button class="btn primary big" data-act="start" ${total ? "" : "disabled"}>Make videos</button></div>`;
     }
+    $$("[data-act=record]", m).forEach((b) => b.onclick = recordDialog);
     $$("[data-act=files]", m).forEach((b) => b.onclick = () => attempt(() => api("choose_files")).then(refresh));
     $$("[data-act=folder]", m).forEach((b) => b.onclick = () => attempt(() => api("choose_folder")).then(refresh));
     $$("[data-act=bg]", m).forEach((b) => b.onclick = () => attempt(() => api("choose_background")).then(app.refresh));
@@ -245,6 +251,10 @@
     $$("[data-act=pick]", m).forEach((b) => b.onclick = () => pickAyahs(S.items.find((i) => i.id === b.dataset.id)));
     $$("[data-act=again]", m).forEach((b) => b.onclick = () => api("make_again", { item_id: b.dataset.id }).then(app.refresh));
     $$("[data-act=skip]", m).forEach((b) => b.onclick = () => api("settings_set", { changes: { skip_done: !S.settings.skip_done } }).then(app.refresh));
+    $$("[data-act=amount]", m).forEach((r) => {
+      r.oninput = () => ($("#echo-val", m).textContent = echoText(r.value));
+      r.onchange = () => attempt(() => api("echo_amount", { amount: +r.value })).then(app.refresh);
+    });
     $$("[data-act=echo]", m).forEach((b) => b.onclick = () => attempt(() => api("settings_set", { changes: { mosque_echo: !S.settings.mosque_echo } })).then(app.refresh));
     $$("[data-act=start]", m).forEach((b) => b.onclick = () => attempt(() => api("start")).then(() => go("making")));
     $$(".opt", m).forEach((o) => o.onclick = () => {
@@ -256,6 +266,192 @@
       api("set_option", { item_id: it.id, key: o.dataset.opt, value: !it.options[o.dataset.opt] }).then(app.refresh);
     });
   }
+
+  // ------------------------------------------------------------- record
+  const TYPES = {
+    audio: ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"],
+    video: ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/webm;codecs=h264,opus", "video/webm;codecs=vp8,opus", "video/mp4", "video/webm"],
+  };
+  function whyNot(e, kind) {
+    const what = kind === "video" ? "camera and microphone" : "microphone";
+    if (e.name === "NotAllowedError" || e.name === "SecurityError") {
+      return S && S.platform === "darwin"
+        ? `The app isn't allowed to use the ${what}. Open System Settings → Privacy & Security, turn it on for Quran Video Maker, then open the app again.`
+        : `The app isn't allowed to use the ${what}. Press Allow when it asks. If it doesn't ask, open Windows Settings → Privacy & security and turn on ${what} access for desktop apps.`;
+    }
+    if (e.name === "NotFoundError" || e.name === "OverconstrainedError") return kind === "video" ? "No camera or microphone was found. Plug one in, or record voice only." : "No microphone was found. Plug one in and try again.";
+    if (e.name === "NotReadableError" || e.name === "AbortError") return `Another app is using the ${what}. Close it and try again.`;
+    return e.message || "Recording didn't start.";
+  }
+  const recorder = {
+    async open(kind, mic, cam) {
+      if (!navigator.mediaDevices || !window.MediaRecorder) throw new Error("This computer's system is too old to record inside the app. Record with another app and add the file.");
+      // the phone-call clean-ups make a recitation sound thin and pumpy, so they stay off
+      const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+      if (mic) audio.deviceId = { exact: mic };
+      const video = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+      if (cam) video.deviceId = { exact: cam };
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio, video: kind === "video" ? video : false });
+      } catch (e) { throw new Error(whyNot(e, kind)); }
+    },
+    async start(stream, kind) {
+      const mimeType = TYPES[kind].find((t) => MediaRecorder.isTypeSupported(t));
+      const rid = await api("record_start");
+      const rec = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 256000, ...(kind === "video" ? { videoBitsPerSecond: 12000000 } : {}) });
+      let sending = Promise.resolve(), broke = null;
+      rec.ondataavailable = (e) => {
+        if (!e.data.size) return;
+        sending = sending.then(async () => {
+          const r = await fetch("/record/" + rid, { method: "POST", headers: { "X-Token": window.QVM_TOKEN }, body: e.data });
+          const j = await r.json();
+          if (!j.ok) throw new Error(j.error);
+        }).catch((err) => { broke = broke || err; });
+      };
+      const ended = new Promise((r) => (rec.onstop = r));
+      rec.start(1000);
+      const halt = async () => { if (rec.state !== "inactive") rec.stop(); await ended; await sending; };
+      return {
+        mimeType, ended,
+        stop: async () => { await halt(); if (broke) { api("record_cancel", { rid }); throw broke; } return api("record_finish", { rid, kind }); },
+        cancel: async () => { await halt(); await api("record_cancel", { rid }); },
+      };
+    },
+  };
+
+  function recordDialog() {
+    const md = $("#modal");
+    const R = { kind: "audio", mic: "", cam: "", stream: null, take: null, done: null, sound: null, alive: true, turn: 0 };
+    const shut = () => { if (R.stream) R.stream.getTracks().forEach((t) => t.stop()); R.stream = null; if (R.sound) R.sound.close().catch(() => {}); R.sound = null; };
+    const close = () => { R.alive = false; shut(); clearInterval(R.clock); document.removeEventListener("keydown", key); md.innerHTML = ""; md.hidden = true; };
+    const key = (e) => { if (e.key === "Escape") leave(); };
+    async function leave() {
+      if (R.busy) return;
+      if ((R.take || R.done) && !window.confirm("Throw away this recording?")) return;
+      if (R.take) { const t = R.take; R.take = null; t.cancel().catch(() => {}); }
+      if (R.done) { const p = R.done.path; close(); api("record_discard", { path: p }); return; }
+      close();
+    }
+    document.addEventListener("keydown", key);
+    md.hidden = false;
+
+    async function setup() {
+      const turn = ++R.turn;
+      shut();
+      R.done = null;
+      md.innerHTML = `<div class="dialog rec">
+        <h2>Record a recitation</h2>
+        <div class="pick"><button class="btn small ${R.kind === "audio" ? "primary" : "ghost"}" data-k="audio">Voice only</button><button class="btn small ${R.kind === "video" ? "primary" : "ghost"}" data-k="video">Video</button></div>
+        <div class="stage ${R.kind}"><div class="muted" id="r-msg">Getting the ${R.kind === "video" ? "camera and microphone" : "microphone"} ready…</div>
+          ${R.kind === "video" ? '<video id="r-live" autoplay muted playsinline></video>' : ""}<div class="time" id="r-time" hidden>0:00</div></div>
+        <div class="meter"><span class="muted">Your voice</span><div><i id="r-level"></i></div></div>
+        <div class="devices"></div>
+        <div class="actions"><button class="btn" data-act="cancel">Cancel</button><button class="btn primary big" data-act="rec" disabled><span class="dot"></span>Start recording</button></div></div>`;
+      $("[data-act=cancel]", md).onclick = leave;
+      $$("[data-k]", md).forEach((b) => b.onclick = () => { if (b.dataset.k !== R.kind) { R.kind = b.dataset.k; setup(); } });
+      let stream;
+      try { stream = await recorder.open(R.kind, R.mic, R.cam); } catch (e) {
+        if (turn === R.turn && R.alive) { const m = $("#r-msg", md); m.textContent = e.message; m.className = "red"; }
+        return;
+      }
+      if (turn !== R.turn || !R.alive) { stream.getTracks().forEach((t) => t.stop()); return; }
+      R.stream = stream;
+      $("#r-msg", md).textContent = R.kind === "audio" ? "Ready when you are." : "";
+      const live = $("#r-live", md);
+      if (live) live.srcObject = stream;
+      listen(stream);
+      const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      if (turn !== R.turn || !R.alive) return;
+      const used = stream.getTracks().map((t) => t.getSettings().deviceId);
+      const menu = (type, label, k) => {
+        const list = all.filter((d) => d.kind === type && d.deviceId);
+        return list.length < 2 ? "" : `<div class="field"><label>${label}</label><select data-d="${k}">${list.map((d, i) => `<option value="${esc(d.deviceId)}" ${used.includes(d.deviceId) ? "selected" : ""}>${esc(d.label || label + " " + (i + 1))}</option>`).join("")}</select></div>`;
+      };
+      $(".devices", md).innerHTML = menu("audioinput", "Microphone", "mic") + (R.kind === "video" ? menu("videoinput", "Camera", "cam") : "");
+      $$("[data-d]", md).forEach((s) => s.onchange = () => { R[s.dataset.d] = s.value; setup(); });
+      const go_ = $("[data-act=rec]", md);
+      go_.disabled = false;
+      go_.onclick = begin;
+    }
+
+    function listen(stream) {
+      try {
+        const ctx = R.sound = new (window.AudioContext || window.webkitAudioContext)();
+        const an = ctx.createAnalyser();
+        an.fftSize = 1024;
+        ctx.createMediaStreamSource(stream).connect(an);
+        ctx.resume();
+        const d = new Uint8Array(an.fftSize);
+        let shown = 0;
+        const tick = () => {
+          const bar = $("#r-level", md);
+          if (R.sound !== ctx || !bar) return;
+          an.getByteTimeDomainData(d);
+          let top = 0;
+          for (const v of d) top = Math.max(top, Math.abs(v - 128) / 128);
+          shown = Math.max(Math.max(0, 1 + Math.log10(top + 1e-4) / 2.2), shown - 0.02);
+          bar.style.width = Math.round(Math.min(1, shown) * 100) + "%";
+          bar.classList.toggle("hot", top > 0.97);
+          requestAnimationFrame(tick);
+        };
+        tick();
+      } catch (e) { /* only the little meter */ }
+    }
+
+    async function begin() {
+      const b = $("[data-act=rec]", md);
+      b.disabled = true;
+      try { R.take = await recorder.start(R.stream, R.kind); } catch (e) { toast(whyNot(e, R.kind), true); b.disabled = false; return; }
+      const t0 = Date.now(), time = $("#r-time", md);
+      time.hidden = false;
+      $("#r-msg", md).textContent = "";
+      $$("[data-k],[data-d]", md).forEach((x) => (x.disabled = true));
+      $(".rec", md).classList.add("live");
+      clearInterval(R.clock);
+      R.clock = setInterval(() => (time.textContent = clock((Date.now() - t0) / 1000)), 200);
+      b.innerHTML = '<span class="sq"></span>Stop';
+      b.disabled = false;
+      b.onclick = finish;
+      R.take.ended.then(() => { if (R.take && !R.busy) finish(); });      // the mic was unplugged
+    }
+
+    async function finish() {
+      if (R.busy || !R.take) return;
+      const take = R.take;
+      R.busy = true;
+      clearInterval(R.clock);
+      const b = $("[data-act=rec]", md);
+      b.disabled = true;
+      b.textContent = "Saving…";
+      try { R.done = await take.stop(); } catch (e) { toast(e.message, true); }
+      R.take = null;
+      R.busy = false;
+      shut();
+      if (!R.alive) return;
+      if (R.done) review(); else setup();
+    }
+
+    function review() {
+      const d = R.done;
+      md.innerHTML = `<div class="dialog rec"><h2>How does it sound?</h2>
+        <div class="muted" style="margin:4px 0 16px">${clock(d.duration)} long. Listen back, then use it or try again.</div>
+        ${d.video ? `<div class="stage video"><video src="${d.url}" controls playsinline></video></div>` : `<audio src="${d.url}" controls></audio>`}
+        <div class="actions"><button class="btn" data-act="again">Record again</button><button class="btn primary big" data-act="use">Use this recording</button></div></div>`;
+      const quietly = () => $$("video,audio", md).forEach((v) => { v.pause(); v.removeAttribute("src"); v.load(); });
+      $("[data-act=again]", md).onclick = () => { quietly(); api("record_discard", { path: d.path }); setup(); };
+      $("[data-act=use]", md).onclick = () => attempt(async () => {
+        quietly();
+        const [it] = await api("add_paths", { paths: [d.path] });
+        R.done = null;
+        close();
+        view = "make";
+        await app.refresh();
+        if (it) pickAyahs(it);
+      });
+    }
+    setup();
+  }
+  window.app.recorder = recorder;
 
   // ------------------------------------------------------------- pick ayahs
   let SURAHS = null;

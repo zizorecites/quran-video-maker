@@ -386,6 +386,81 @@ def add_paths(raw_paths):
     return added
 
 
+# ------------------------------------------------- recording inside the app
+RECORDING = {}      # recordings in progress: id -> its folder and raw file
+RECORDED = set()    # finished takes, so "record again" can only delete those
+
+
+def record_start():
+    """A new take. The window sends it over in pieces while you recite, so a
+    long recording never fills up the memory."""
+    folder = Path(tempfile.mkdtemp(prefix="rec-", dir=paths.WORK))
+    rid = uuid.uuid4().hex[:12]
+    awake = native.KeepAwake()
+    awake.__enter__()
+    RECORDING[rid] = {"folder": folder, "raw": folder / "raw.bin", "awake": awake}
+    return rid
+
+
+def record_piece(rid, data):
+    with open(RECORDING[rid]["raw"], "ab") as f:
+        f.write(data)
+
+
+def record_cancel(rid):
+    take = RECORDING.pop(rid, None)
+    if take:
+        take["awake"].__exit__(None, None, None)
+        shutil.rmtree(take["folder"], ignore_errors=True)
+
+
+def record_finish(rid, kind):
+    """Turn what was recorded into a normal .m4a or .mp4 and keep it."""
+    take = RECORDING[rid]
+    raw = take["raw"]
+    if not raw.exists() or raw.stat().st_size < 500:
+        record_cancel(rid)
+        raise ValueError("Nothing was recorded. Check the microphone and try again.")
+    info = q.run(["ffmpeg", "-hide_banner", "-i", str(raw)]).stderr
+    if "Audio:" not in info:
+        record_cancel(rid)
+        raise ValueError("No sound was recorded. Check the microphone and try again.")
+    video = kind == "video" and "Video:" in info
+    half = take["folder"] / ("take.mp4" if video else "take.m4a")
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(raw), "-map", "0:a:0"]
+    if video:
+        cmd += ["-map", "0:v:0", "-vf", f"fps={q.FPS},scale=trunc(iw/2)*2:trunc(ih/2)*2"] + q.loop_codec()
+    cmd += ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "256k",
+            "-movflags", "+faststart", str(half)]
+    res = q.run(cmd)
+    if res.returncode != 0:
+        print("recording could not be saved:", res.stderr[-600:])
+        record_cancel(rid)
+        raise ValueError("That recording couldn't be saved. Please try again.")
+    keep = Path(settings()["out_dir"]) / "Recordings"
+    try:
+        keep.mkdir(parents=True, exist_ok=True)
+        dest = keep / (time.strftime("Recording %Y-%m-%d %H.%M.%S") + half.suffix)
+        shutil.move(str(half), str(dest))
+    except OSError as e:
+        raise ValueError(friendly(e))
+    record_cancel(rid)
+    RECORDED.add(str(dest))
+    return {"path": str(dest), "url": media_url(dest), "duration": q.audio_length(dest),
+            "video": video}
+
+
+def record_discard(path):
+    if path in RECORDED:
+        RECORDED.discard(path)
+        for _ in range(6):                  # the player may still be letting go of it
+            try:
+                Path(path).unlink(missing_ok=True)
+                return
+            except OSError:
+                time.sleep(0.3)
+
+
 def set_ayahs(item_id, surah, first, last, rename=False):
     it = item_by_id(item_id)
     counts = quran()[2]
@@ -398,11 +473,13 @@ def set_ayahs(item_id, surah, first, last, rename=False):
         src = Path(it["path"])
         dest = src.with_name(file_name_for(surah, first, last) + src.suffix)
         if not dest.exists():
-            try:
-                src.rename(dest)
-                it["path"], it["name"] = str(dest), dest.name
-            except OSError:
-                pass
+            for _ in range(6):              # Windows: a player may still have it open
+                try:
+                    src.rename(dest)
+                    it["path"], it["name"] = str(dest), dest.name
+                    break
+                except OSError:
+                    time.sleep(0.2)
     if it["status"] == "needs_ayahs":
         it["status"] = "ready"
     refresh_done(it)
@@ -553,10 +630,30 @@ def words_for(pid, lo, hi):
     return {"arabic": ar, "english": en, "ayah": ay}
 
 
-def echo_switched(on):
+ECHO_BEST = 50              # the recommended echo: exactly the Audacity sound
+ECHO = {"amount": ECHO_BEST}   # the slider. Not saved: every new video starts at the best one
+
+
+def echo_now():
+    """The echo to use: 0 when the switch is off, otherwise the slider."""
+    return ECHO["amount"] if settings().get("mosque_echo") else 0
+
+
+def echo_used(p):
+    """The echo a recording's videos were made with."""
+    return int((p or {}).get("echo") or 0)
+
+
+def set_echo_amount(amount):
+    ECHO["amount"] = max(5, min(100, int(round(float(amount) / 5)) * 5))
+    echo_changed()
+    return ECHO["amount"]
+
+
+def echo_changed():
     """
-    The mosque echo switch was flicked. Recordings on the list whose videos
-    were made with the other sound are ready to be made again.
+    The mosque echo switch or slider was moved. Recordings on the list whose
+    videos were made with a different sound are ready to be made again.
     """
     for it in ITEMS:
         if it["status"] in ("queued", "working"):
@@ -566,7 +663,7 @@ def echo_switched(on):
         if not any(it["made"].values()):
             continue
         p = load_project(project_id(it["path"]))
-        if bool((p or {}).get("echo")) != bool(on):
+        if echo_used(p) != echo_now():
             it["remake"] = True
             if it["status"] in ("done", "skipped", "stopped", "failed"):
                 it["status"] = "ready"
@@ -749,6 +846,8 @@ def start_project(pid, redo=False):
     it["options"] = dict(p.get("options") or it["options"])
     it["remake"] = True                    # make them again even if they exist
     it["redo"] = bool(redo)
+    if echo_used(p) and echo_now():        # fixing the words doesn't change the sound
+        it["echo"] = echo_used(p)
     it["status"] = "ready"
     start([it["id"]])
 
@@ -799,10 +898,13 @@ def _worker():
             finally:
                 it.pop("remake", None)
                 it.pop("redo", None)
+                it.pop("echo", None)
                 refresh_done(it)
     finally:
         if awake:
             awake.__exit__(None, None, None)
+        if not RUN["stop"]:                # the next video starts at the recommended echo
+            ECHO["amount"] = ECHO_BEST
         RUN.update(active=False, item=None, slide=None, paused=False)
 
 
@@ -846,7 +948,7 @@ def _make(it):
              "bg": "Making the video with your background",
              "own": "Making the video with your recording"}
     d = it.get("duration") or q.audio_length(src)
-    echo = bool(s.get("mosque_echo"))
+    echo = it.get("echo") or echo_now()
     RUN["steps"] = [
         {"label": "Split it where you breathe", "state": "todo", "cost": 1},
         {"label": "Listened, one breath at a time", "state": "todo",
@@ -918,7 +1020,7 @@ def _make(it):
             "parts": parts, "doubts": doubts, "wave": wave,
             "size": list(output_size(*it["size"])) if it.get("size") else None,
             "outputs": (proj or {}).get("outputs", {}) if reuse else {},
-            "echo": bool((proj or {}).get("echo")),
+            "echo": echo_used(proj),
             "created": (proj or {}).get("created", time.time())}
     save_project(proj)
 
@@ -951,10 +1053,11 @@ def _make(it):
 
             _step(4, "now", None, 0.0)
             sound = mosque_echo.apply(q.FFMPEG, src, work / "echo.flac", total,
-                                      progress=echo_progress, hidden=q.HIDDEN)
+                                      progress=echo_progress, hidden=q.HIDDEN,
+                                      amount=echo / ECHO_BEST)
             _step(4, "done", "done")
         for n, kind in enumerate(kinds):
-            i = 4 + int(echo) + n
+            i = 4 + int(bool(echo)) + n
             _step(i, "now", None, 0.0)
             size = (1920, 1080)
             background = None
@@ -1091,6 +1194,7 @@ def state():
         "version": paths.VERSION,
         "setup": {"ready": model_ready(), **SETUP},
         "settings": {**s, "bg_url": media_url(bg_still()) if s.get("bg_file") else None},
+        "echo": {"amount": ECHO["amount"], "best": ECHO_BEST},
         "items": [item_view(it) for it in ITEMS],
         "run": {k: RUN[k] for k in ("active", "paused", "item", "steps", "overall", "eta",
                                     "slide", "queue", "results", "started")},

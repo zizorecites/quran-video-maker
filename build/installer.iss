@@ -1,7 +1,7 @@
 ; The Windows installer. GitHub builds this after making the program.
 #define AppName "Quran Video Maker"
 #ifndef AppVersion
-  #define AppVersion "1.1.0"
+  #define AppVersion "1.2.0"
 #endif
 
 [Setup]
