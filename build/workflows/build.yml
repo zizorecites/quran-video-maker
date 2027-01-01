@@ -44,6 +44,14 @@ jobs:
           code=0; "dist/Quran Video Maker.app/Contents/MacOS/Quran Video Maker" --selftest || code=$?
           python build/report.py selftest-app.txt "Mac self-test (app)"
           exit $code
+      - name: Check recording works in the real window
+        timeout-minutes: 6
+        env:
+          QVM_SELFTEST_LOG: ${{ github.workspace }}/recordtest.txt
+        run: |
+          code=0; "dist/Quran Video Maker.app/Contents/MacOS/Quran Video Maker" --recordtest || code=$?
+          python build/report.py recordtest.txt "Mac recording test"
+          exit $code
       - name: Make the download (.dmg)
         run: |
           mkdir -p dmg out
@@ -95,6 +103,15 @@ jobs:
         run: |
           $p = Start-Process -FilePath "dist\Quran Video Maker\Quran Video Maker.exe" -ArgumentList "--selftest" -Wait -PassThru
           python build/report.py selftest-app.txt "Windows self-test (app)"
+          exit $p.ExitCode
+      - name: Check recording works in the real window
+        timeout-minutes: 6
+        shell: pwsh
+        env:
+          QVM_SELFTEST_LOG: ${{ github.workspace }}\recordtest.txt
+        run: |
+          $p = Start-Process -FilePath "dist\Quran Video Maker\Quran Video Maker.exe" -ArgumentList "--recordtest" -Wait -PassThru
+          python build/report.py recordtest.txt "Windows recording test"
           exit $p.ExitCode
       - name: Make the installer
         shell: pwsh

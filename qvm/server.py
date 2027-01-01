@@ -75,7 +75,7 @@ def _set_settings(changes):
     was = bool(core.settings().get("mosque_echo"))
     s = core.save_settings(changes)
     if bool(s.get("mosque_echo")) != was:
-        core.echo_switched(s["mosque_echo"])
+        core.echo_changed()
     for it in core.ITEMS:
         core.refresh_done(it)
     return s
@@ -103,6 +103,10 @@ def _set_ayahs(item_id, surah, first, last, rename=False):
 API = {
     "state": core.state,
     "download_model": core.download_model,
+    "record_start": core.record_start,
+    "record_finish": core.record_finish,
+    "record_cancel": core.record_cancel,
+    "record_discard": core.record_discard,
     "add_paths": lambda paths_: [core.item_view(i) for i in core.add_paths(paths_)],
     "choose_files": _choose_files,
     "choose_folder": _choose_folder_recordings,
@@ -116,6 +120,7 @@ API = {
     "pause": core.pause,
     "stop": core.stop,
     "settings_set": _set_settings,
+    "echo_amount": lambda amount: core.set_echo_amount(amount),
     "choose_background": _choose_background,
     "remove_background": lambda: (core.remove_background(), core.state()["settings"])[1],
     "choose_output": _choose_output,
@@ -230,6 +235,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Token") != TOKEN:
             return self._send(403, b"")
         name = self.path.rsplit("/", 1)[-1]
+        if self.path.startswith("/record/"):       # the next piece of a recording
+            data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            try:
+                core.record_piece(name, data)
+            except KeyError:
+                return self._json({"ok": False, "error": "That recording was stopped."})
+            except OSError as e:
+                return self._json({"ok": False, "error": core.friendly(e)})
+            return self._json({"ok": True})
         fn = API.get(name)
         if not fn:
             return self._json({"ok": False, "error": "unknown"}, 404)

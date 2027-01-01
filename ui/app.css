@@ -210,9 +210,37 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px;
 #toast.bad { border-color: rgba(226,104,90,.5); }
 
 /* the mosque echo switch, above the recordings */
-.echo { display: flex; align-items: center; gap: 14px; padding: 13px 18px; margin-bottom: 14px; cursor: pointer; }
+.echo { margin-bottom: 14px; }
+.echo label { display: flex; align-items: center; gap: 14px; padding: 13px 18px; cursor: pointer; }
+.echo .amount { display: flex; align-items: center; gap: 14px; padding: 0 18px 15px 58px; font-size: 12.5px; white-space: nowrap; }
+.echo .range { flex: 1; max-width: 420px; position: relative; display: flex; align-items: center; }
+.echo .range input { width: 100%; margin: 0; accent-color: var(--accent); position: relative; z-index: 1; cursor: pointer; }
+.echo .range i { position: absolute; width: 2px; height: 16px; background: var(--soft); border-radius: 2px; }
+.echo .val { font-weight: 600; min-width: 120px; font-variant-numeric: tabular-nums; }
 .echo svg { width: 26px; height: 26px; flex: none; fill: none; stroke: var(--soft); stroke-width: 1.5;
   stroke-linecap: round; stroke-linejoin: round; }
 .echo.on { border-color: rgba(63,174,140,.55); background: rgba(63,174,140,.09); }
 .echo.on svg { stroke: var(--accent); }
 .echo + .drop { height: calc(100% - 84px); min-height: 320px; }
+.echo.on + .drop { height: calc(100% - 118px); }
+
+/* recording inside the app */
+.dot, .sq { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--bad); margin-right: 8px; }
+.primary .dot, .primary .sq { background: var(--accentink); }
+.sq { border-radius: 2px; }
+.rec .pick { display: flex; gap: 8px; margin: 14px 0; }
+.rec .stage { position: relative; border-radius: 12px; background: #0a0e0c; border: 1px solid var(--line); overflow: hidden;
+  display: flex; align-items: center; justify-content: center; text-align: center; min-height: 130px; }
+.rec .stage.video { aspect-ratio: 16/9; max-height: 46vh; width: 100%; }
+.rec .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.rec #r-live { transform: scaleX(-1); }
+.rec #r-msg { padding: 20px 28px; max-width: 460px; line-height: 1.5; }
+.rec .time { font-size: 44px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.rec .stage.video .time { position: absolute; top: 12px; left: 12px; font-size: 16px; padding: 4px 11px; border-radius: 99px; background: rgba(0,0,0,.65); }
+.rec.live .stage { border-color: var(--bad); }
+.rec .meter { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 12.5px; white-space: nowrap; }
+.rec .meter div { flex: 1; height: 8px; border-radius: 9px; background: #26302d; overflow: hidden; }
+.rec .meter i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 9px; }
+.rec .meter i.hot { background: var(--bad); }
+.rec .devices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
+.rec audio { width: 100%; }

@@ -90,10 +90,10 @@ def responses(p, channels, rate=RATE):
 class Reverb:
     """Applies one reverb to sound that arrives a block at a time."""
 
-    def __init__(self, p, channels, block):
+    def __init__(self, p, channels, block, amount=1.0):
         import numpy as np
 
-        h = responses(p, channels)
+        h = responses(p, channels) * amount
         self.size = 1
         while self.size < block + h.shape[1]:
             self.size *= 2
@@ -162,10 +162,11 @@ class Compressor:
         return x[:, :n] * 10 ** ((use + self.p["makeup"]) / 20)
 
 
-def apply(ffmpeg, source, dest, total=None, progress=None, hidden=None):
+def apply(ffmpeg, source, dest, total=None, progress=None, hidden=None, amount=1.0):
     """
     Read the sound of `source` (a recording or a video), add the mosque echo,
     and write it to `dest` (a .flac). Same length, so the words stay in time.
+    amount: 1 is the echo from Audacity, 0.5 is half of it, 2 is double.
     """
     import numpy as np
 
@@ -178,7 +179,7 @@ def apply(ffmpeg, source, dest, total=None, progress=None, hidden=None):
     channels = 1 if re.search(r"\bmono\b|\b1 channels\b", first.group(0)) else 2
 
     block = 1 << 19                               # about 12 seconds at a time
-    main, back = Reverb(MAIN, channels, block), Reverb(BACK, channels, block)
+    main, back = Reverb(MAIN, channels, block, amount), Reverb(BACK, channels, block, amount)
     squeeze = Compressor(COMPRESSOR)
     rough = dest.with_name(dest.stem + "_mix.flac")
     reader = subprocess.Popen(
