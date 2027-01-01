@@ -56,6 +56,18 @@ def selftest():
         got = core.q.audio_length(out)
         print("made", out.name, out.stat().st_size, "bytes,", got, "s")
         assert out.stat().st_size > 10000 and got > 3
+    # a long recording: this many screens used to be too much for Windows
+    many = 150
+    long_audio = work / "long.wav"
+    core.q.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                f"sine=frequency=330:duration={many}", str(long_audio)])
+    core.q.render_slide(words, "Say", (640, 360)).save(slide)
+    out = work / "it's long.mp4"                  # an awkward name on purpose
+    core.q.build(long_audio, [slide] * many, [(float(i), i + 1.0) for i in range(many)],
+                 out, None, progress=lambda f: None, size=(640, 360))
+    got = core.q.audio_length(out)
+    print("made a video with", many, "screens:", got, "s")
+    assert abs(got - many) < 1
     # one engine-only listen check: the model is not downloaded on GitHub
     print("listener ready here:", core.model_ready())
     print("SELFTEST OK")

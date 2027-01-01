@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Quran Video Maker"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 TIKTOK = "https://www.tiktok.com/@zizorecites"
 
 if getattr(sys, "frozen", False):                 # inside the built app
@@ -48,8 +48,22 @@ WORK = HOME / "work"
 SETTINGS = HOME / "settings.json"
 
 
+def _documents():
+    """The real Documents folder. On Windows, OneDrive often moves it, and
+    videos saved in the old place seem to have vanished."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:
+                return Path(buf.value)
+        except Exception:
+            pass
+    return Path.home() / "Documents"
+
+
 def default_output():
-    docs = Path.home() / "Documents"
+    docs = _documents()
     return (docs if docs.is_dir() else Path.home()) / "Quran Videos"
 
 

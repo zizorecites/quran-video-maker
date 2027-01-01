@@ -60,6 +60,9 @@ def reveal(path):
 
 
 def open_path(path):
+    """Open a file or folder the way double-clicking it would. Says so if it can't."""
+    if not Path(path).exists():
+        raise ValueError("That video isn't there any more - it was moved, renamed or deleted.")
     path = str(path)
     try:
         if sys.platform == "darwin":
@@ -69,8 +72,10 @@ def open_path(path):
             os.startfile(path)          # noqa - Windows only
         else:
             subprocess.Popen(["xdg-open", path])
-    except OSError:
-        pass
+    except OSError as e:
+        print("could not open", path, "-", e)
+        raise ValueError("This computer couldn't open it. Press “Show in "
+                         f"{'Finder' if sys.platform == 'darwin' else 'folder'}” and open it from there.")
 
 
 def open_url(url):

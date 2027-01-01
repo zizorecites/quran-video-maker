@@ -219,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     left -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:          # the player moved on (Windows calls it 'aborted')
             pass
 
     # ---- POST: the app asking the backend to do something

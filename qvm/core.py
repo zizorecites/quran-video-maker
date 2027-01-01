@@ -769,7 +769,8 @@ def _worker():
                         other["status"] = "stopped"
                 break
             except SystemExit as e:
-                it["status"], it["error"] = "failed", str(e).strip() or "Something went wrong."
+                print("failed:", it["name"], "-", e)       # goes in log.txt
+                it["status"], it["error"] = "failed", friendly(e)
             except Exception as e:
                 traceback.print_exc()
                 it["status"], it["error"] = "failed", friendly(e)
@@ -794,6 +795,8 @@ def friendly(e):
         return "The app isn't allowed to save there. Pick another folder in Settings."
     if "no space" in low:
         return "The disk is full. Free up some space and try again."
+    if isinstance(e, SystemExit):                  # already written for a person
+        return text.strip() or "Something went wrong."
     return f"Something went wrong ({e.__class__.__name__}: {text})"
 
 
@@ -936,8 +939,8 @@ def _make(it):
                 RUN["slide"] = media_url(files[min(k, len(files) - 1)])
 
             try:
-                q.build(src, files, spans, outs[kind], background=background,
-                        progress=on_progress, cancel=lambda: RUN["stop"], size=size)
+                made_at = q.build(src, files, spans, outs[kind], background=background,
+                                  progress=on_progress, cancel=lambda: RUN["stop"], size=size)
             except SystemExit:
                 if RUN["stop"]:
                     raise Stopped()
@@ -946,10 +949,10 @@ def _make(it):
                 q.BACKGROUND_BLUR = 0
             took = time.time() - t0
             RATE["render"] = 0.5 * RATE["render"] + 0.5 * took / max(1.0, total)
-            proj["outputs"][kind] = str(outs[kind])
+            proj["outputs"][kind] = str(made_at)
             for old in paths.THUMBS.glob(f"{pid}_{kind}*"):
                 old.unlink(missing_ok=True)
-            frame_of(outs[kind], min(total / 2, total - 0.5), f"{pid}_{kind}_{int(time.time())}.jpg", 320)
+            frame_of(made_at, max(0.0, min(total / 2, total - 0.5)), f"{pid}_{kind}_{int(time.time())}.jpg", 320)
             save_project(proj)
             _step(i, "done", "done")
             _check()
@@ -981,7 +984,7 @@ def project_summary(p):
             "repeats": sum(1 for x in sc if x["repeat"]),
             "doubts": [d for d in p.get("doubts", []) if not d.get("ok")],
             "outputs": outs, "thumbs": thumbs, "updated": p.get("updated", 0),
-            "duration": p["duration"]}
+            "duration": p["duration"], "source_ok": Path(p["source"]).exists()}
 
 
 def all_projects():

@@ -310,10 +310,11 @@
       const made = items.filter((i) => i.status === "done").length;
       const failed = items.filter((i) => i.status === "failed");
       const stopped = items.some((i) => i.status === "stopped");
-      m.innerHTML = `<div class="head"><div><h1>${stopped ? "Stopped" : "All done"}</h1><p>${made} recording${made !== 1 ? "s" : ""} made${failed.length ? `, ${failed.length} didn't work` : ""}.</p></div></div>
+      const bad = failed.length > 0;
+      m.innerHTML = `<div class="head"><div><h1>${stopped ? "Stopped" : bad ? "Some videos weren't made" : "All done"}</h1><p>${made} recording${made !== 1 ? "s" : ""} made${failed.length ? `, ${failed.length} didn't work` : ""}.</p></div></div>
         <div class="content"><div class="card" style="padding:28px;text-align:center;max-width:620px;margin:40px auto">
-          <div style="font-size:44px;line-height:1">${stopped ? "⏹" : "✓"}</div>
-          <div style="font-size:18px;font-weight:650;margin:10px 0 6px">${stopped ? "Stopped. Nothing half-made was left behind." : "Your videos are ready."}</div>
+          <div style="font-size:44px;line-height:1">${stopped ? "⏹" : bad ? "⚠" : "✓"}</div>
+          <div style="font-size:18px;font-weight:650;margin:10px 0 6px">${stopped ? "Stopped. Nothing half-made was left behind." : bad ? (made ? "Some are ready, but not all of them." : "The video wasn't made.") : "Your videos are ready."}</div>
           ${failed.map((f) => `<div class="red" style="font-size:13px;margin-top:6px">${esc(f.name)}: ${esc(f.error)}</div>`).join("")}
           <div style="display:flex;gap:10px;justify-content:center;margin-top:18px">
             <button class="btn primary big" data-act="fin">See finished videos</button><button class="btn big" data-act="back">Make more</button></div></div></div>`;
@@ -378,9 +379,9 @@
     m.innerHTML = `<div class="head"><div><h1>Finished videos</h1><p>${list.length} recording${list.length > 1 ? "s" : ""} · ${nVideos} video${nVideos !== 1 ? "s" : ""} · saved to ${esc(out)}</p></div>
       <div class="right"><button class="btn" data-act="open">Open videos folder</button></div></div>
       <div class="content"><div class="rows">${list.map((p) => {
-        const th = ["bg", "own", "black"].filter((k) => p.thumbs[k]).map((k) => `<div class="thumb" style="width:96px;height:54px;background-image:url(${p.thumbs[k]})"></div>`).join("");
+        const th = ["bg", "own", "black"].filter((k) => p.thumbs[k] && p.outputs[k]).map((k) => `<div class="thumb" data-act="play" data-p="${esc(p.outputs[k])}" title="Play" style="cursor:pointer;width:96px;height:54px;background-image:url(${p.thumbs[k]})"></div>`).join("");
         const first = p.outputs.bg || p.outputs.own || p.outputs.black;
-        const st = p.doubts.length ? `<span class="chip warn">${p.doubts.length} thing${p.doubts.length > 1 ? "s" : ""} to check</span>` : `<span class="chip good">✓ Nothing looked doubtful</span>`;
+        const st = !first ? `<span class="chip bad">No video yet</span>` : p.doubts.length ? `<span class="chip warn">${p.doubts.length} thing${p.doubts.length > 1 ? "s" : ""} to check</span>` : `<span class="chip good">✓ Nothing looked doubtful</span>`;
         const ds = p.doubts.map((d) => `<div class="doubt"><button class="btn small" data-act="jump" data-id="${esc(p.id)}" data-t="${d.t}" style="font-variant-numeric:tabular-nums">▶ ${clock(d.t)}</button>
           <span>${esc(d.msg)}</span><button class="btn small ghost" style="margin-left:auto" data-act="fine" data-id="${esc(p.id)}" data-t="${d.t}">Looks fine</button></div>`).join("");
         return `<div class="card proj"><div class="top">${th || '<div class="thumb" style="width:96px;height:54px"></div>'}
@@ -388,11 +389,13 @@
           <div style="margin-left:auto;display:flex;gap:8px;align-items:center">${st}
           ${[["bg", "Background"], ["own", "Your video"], ["black", "Black"]].filter(([k]) => p.outputs[k]).map(([k, label]) =>
             `<button class="btn small" data-act="play" data-p="${esc(p.outputs[k])}" title="Play the ${label.toLowerCase()} one">▶ ${label}</button>`).join("")}
+          ${!first && p.source_ok ? `<button class="btn small primary" data-act="make-it" data-id="${esc(p.id)}">Make the video</button>` : ""}
           <button class="btn small" data-act="edit" data-id="${esc(p.id)}">Edit screens</button>
           ${first ? `<button class="btn small ghost" data-act="reveal" data-p="${esc(first)}">${revealWord()}</button>` : ""}</div></div>${ds}</div>`;
       }).join("")}</div></div>`;
-    $("[data-act=open]", m).onclick = () => api("open_output");
-    $$("[data-act=play]", m).forEach((b) => b.onclick = () => api("open_file", { path: b.dataset.p }));
+    $("[data-act=open]", m).onclick = () => attempt(() => api("open_output"));
+    $$("[data-act=play]", m).forEach((b) => b.onclick = () => attempt(() => api("open_file", { path: b.dataset.p })));
+    $$("[data-act=make-it]", m).forEach((b) => b.onclick = () => attempt(async () => { await api("remake", { pid: b.dataset.id }); go("making"); }));
     $$("[data-act=reveal]", m).forEach((b) => b.onclick = () => api("reveal", { path: b.dataset.p }));
     $$("[data-act=edit]", m).forEach((b) => b.onclick = () => openEditor(b.dataset.id));
     $$("[data-act=jump]", m).forEach((b) => b.onclick = () => openEditor(b.dataset.id, +b.dataset.t));

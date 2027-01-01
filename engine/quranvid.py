@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
 
@@ -115,8 +116,9 @@ EXTRA_NAMES = {"ayatulkursi": (2, 255, 255), "kursi": (2, 255, 255)}
 
 
 def die(msg):
-    print("\n  " + msg + "\n", file=sys.stderr)
-    sys.exit(1)
+    # the message travels with the exit, so the app can show it
+    # (it used to show just "1"); the Terminal tool still prints it
+    raise SystemExit(msg)
 
 
 # The app brings its own copy of ffmpeg and points these at it.
@@ -1299,6 +1301,9 @@ def background_clip():
     return clips[0] if clips else None
 
 
+LOOP_LIMIT = 20             # seconds; longer backgrounds just repeat
+
+
 def seamless_loop(clip):
     """
     A short clip looped end to end shows a jump every time it restarts.
@@ -1308,18 +1313,27 @@ def seamless_loop(clip):
     if clip.suffix.lower() in (".jpg", ".png"):
         return clip
     looped = BACKGROUND_DIR / "_seamless.mp4"
+    length = audio_length(clip)
+    if length > LOOP_LIMIT:                 # playing backwards needs the whole clip in memory
+        return clip
     if looped.exists() and looped.stat().st_mtime > clip.stat().st_mtime:
-        return looped
+        # an older version could leave a half-made one here; don't trust it blindly
+        if run(["ffmpeg", "-v", "error", "-i", str(looped), "-t", "1", "-f", "null",
+                "-"]).returncode == 0:
+            return looped
+    half = BACKGROUND_DIR / "_seamless.part.mp4"
     print("  preparing the background loop (one time only) ...")
     res = run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(clip),
                "-filter_complex",
                f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
                f"crop={W}:{H},setsar=1,fps={FPS},split[a][b];"
                f"[b]reverse[r];[a][r]concat=n=2:v=1[v]",
-               "-map", "[v]", "-an"] + loop_codec() + [str(looped)])
+               "-map", "[v]", "-an"] + loop_codec() + [str(half)])
     if res.returncode != 0:
+        half.unlink(missing_ok=True)
         print("  (could not build the smooth loop, using the clip as it is)")
         return clip
+    half.replace(looped)
     return looped
 
 
@@ -1330,76 +1344,151 @@ def loop_codec():
     return list(VIDEO_CODEC)
 
 
+def ffmpeg_major():
+    """Which ffmpeg this is (6, 7, 8 ...). 0 if it won't say."""
+    m = re.search(r"ffmpeg version n?(\d+)", run(["ffmpeg", "-version"]).stdout or "")
+    return int(m.group(1)) if m else 0
+
+
+def slide_list(slides, spans, total, folder):
+    """
+    Write the list ffmpeg reads the screens from, one after another.
+
+    Before, every screen was its own input. Past about 100 screens that made the
+    command longer than Windows allows, and it used so much memory that longer
+    recordings died on a Mac too. One list stays the same size however long
+    the recording is.
+    """
+    lines = ["ffconcat version 1.0"]
+
+    def add(path, secs=None):
+        name = Path(path).resolve().as_posix().replace("'", "'\\''")
+        lines.append(f"file '{name}'")
+        lines.append("option framerate 1000")      # so a screen can start at any moment
+        if secs is not None:
+            lines.append(f"duration {secs:.3f}")
+
+    for i, s in enumerate(slides):
+        nxt = spans[i + 1][0] if i + 1 < len(spans) else total
+        add(s, max(0.001, nxt - spans[i][0]))
+    add(slides[-1])                                # the last one needs something after it
+    f = folder / "screens.txt"
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return f
+
+
+def check_video(path):
+    """Make sure a new video really opens: picture, sound, and a playable end."""
+    if not path.exists() or path.stat().st_size < 1000:
+        return "the file came out empty"
+    info = run(["ffmpeg", "-hide_banner", "-i", str(path)]).stderr
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
+    if not m or "Video:" not in info:
+        return "the file has no picture"
+    if "Audio:" not in info:
+        return "the file has no sound"
+    got = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    res = run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, got - 2):.2f}", "-i", str(path),
+               "-map", "0:v:0", "-f", "null", "-"])
+    if res.returncode != 0:
+        return "the end of the file can't be played"
+    return None
+
+
+def put_in_place(part, out_path):
+    """
+    Give the finished video its real name. Windows refuses while the old one is
+    still open in a player, so wait a moment, then save beside it instead of
+    throwing the new video away. Returns where it ended up.
+    """
+    for wait in (0, 0.5, 1, 1.5):
+        time.sleep(wait)
+        try:
+            part.replace(out_path)
+            return out_path
+        except PermissionError:
+            continue
+    for n in range(2, 100):
+        other = out_path.with_name(f"{out_path.stem} (new {n}){out_path.suffix}")
+        if not other.exists():
+            part.replace(other)
+            return other
+    raise PermissionError(f"could not save {out_path.name}")
+
+
 def build(audio, slides, spans, out_path, background=None, progress=None, cancel=None,
           size=None):
     """
-    Lay every ayah over the background at its own moment.
+    Lay every ayah over the background at its own moment. Returns the finished file.
 
-    Each one is held on screen a little past its turn, and fades in and out, so
-    one ayah dissolves into the next instead of snapping.
+    Each one fades in and out, so one ayah clears before the next arrives
+    instead of snapping.
     """
     W, H = size or (globals()["W"], globals()["H"])
     total = spans[-1][1]
     part = out_path.with_name(out_path.stem + ".part" + out_path.suffix)
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+    work = Path(tempfile.mkdtemp(prefix="build-", dir=Path(slides[0]).parent))
+    try:
+        cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+        if background and background.suffix.lower() in (".jpg", ".png"):
+            cmd += ["-loop", "1", "-framerate", str(FPS), "-i", str(background)]
+        elif background:
+            cmd += ["-stream_loop", "-1", "-i", str(background)]
+        else:
+            cmd += ["-f", "lavfi", "-i", f"color=c=black:s={W}x{H}:r={FPS}"]
+        cmd += ["-i", str(audio)]
+        cmd += ["-f", "concat", "-safe", "0",
+                "-i", str(slide_list(slides, spans, total, work))]
 
-    if background and background.suffix.lower() in (".jpg", ".png"):
-        cmd += ["-loop", "1", "-framerate", str(FPS), "-i", str(background)]
-    elif background:
-        cmd += ["-stream_loop", "-1", "-i", str(background)]
-    else:
-        cmd += ["-f", "lavfi", "-i", f"color=c=black:s={W}x{H}:r={FPS}"]
+        # Each ayah fades up at its start and away at its end. They do not
+        # overlap on purpose: two lines of text dissolving through each other is
+        # unreadable, so one clears before the next arrives.
+        fades = []
+        for i, (start, end) in enumerate(spans):
+            fade = min(FADE, max(0.05, (end - start) / 3))
+            if fade < 0.01:                        # fading is switched off
+                continue
+            nxt = spans[i + 1][0] if i + 1 < len(spans) else total + 1
+            out_at = end - fade
+            fades.append(f"fade=t=in:st={start:.3f}:d={fade:.3f}:alpha=1:"
+                         f"enable='gte(t,{start:.3f})*lt(t,{start + fade:.3f})'")
+            fades.append(f"fade=t=out:st={out_at:.3f}:d={fade:.3f}:alpha=1:"
+                         f"enable='gte(t,{out_at:.3f})*lt(t,{nxt:.3f})'")
 
-    cmd += ["-i", str(audio)]
+        blur = f",gblur=sigma={BACKGROUND_BLUR}" if (background and BACKGROUND_BLUR) else ""
+        graph = (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
+                 f"crop={W}:{H},setsar=1,fps={FPS}{blur}[bg];\n"
+                 f"[2:v]" + ",\n".join([f"fps={FPS}:start_time=0", "format=rgba"] + fades) + "[text];\n"
+                 f"[bg][text]overlay=0:0:eof_action=pass:repeatlast=0[v]")
+        script = work / "graph.txt"                # a file, so its length never matters
+        script.write_text(graph, encoding="utf-8")
+        flag = "-/filter_complex" if ffmpeg_major() >= 8 else "-filter_complex_script"
 
-    # Each ayah fades up at its start and fades away at its end. They do not
-    # overlap on purpose: two lines of text dissolving through each other is
-    # unreadable, so one clears before the next arrives.
-    windows = []
-    for start, end in spans:
-        fade = min(FADE, max(0.05, (end - start) / 3))
-        windows.append((start, end - start, fade))
+        # 1:a:0 = only the first sound track. Newer iPhones add a second
+        # ("spatial") one that ffmpeg can't read, which stopped the whole video.
+        cmd += [flag, str(script), "-map", "[v]", "-map", "1:a:0"] + VIDEO_CODEC + [
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                "-t", f"{total:.3f}", "-shortest", str(part)]
 
-    for s, (_, dur, _) in zip(slides, windows):
-        cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", str(s)]
-
-    blur = f",gblur=sigma={BACKGROUND_BLUR}" if (background and BACKGROUND_BLUR) else ""
-    chain = [f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
-             f"crop={W}:{H},setsar=1,fps={FPS}{blur}[bg]"]
-
-    last = "bg"
-    for i, (at, dur, fade) in enumerate(windows):
-        src, tag = f"s{i}", f"v{i}"
-        chain.append(
-            f"[{i + 2}:v]format=rgba,"
-            f"fade=t=in:st=0:d={fade:.3f}:alpha=1,"
-            f"fade=t=out:st={max(0.0, dur - fade):.3f}:d={fade:.3f}:alpha=1,"
-            f"setpts=PTS-STARTPTS+{at:.3f}/TB[{src}]")
-        chain.append(f"[{last}][{src}]overlay=0:0:"
-                     f"eof_action=pass:repeatlast=0[{tag}]")
-        last = tag
-
-    cmd += ["-filter_complex", ";".join(chain),
-            "-map", f"[{last}]", "-map", "1:a",
-            ] + VIDEO_CODEC + [
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-            "-shortest", str(part)]
-
-    # Make it under a temporary name, and only give it its real name once it's
-    # finished. Then if a render gets cut off (the Mac sleeps, you press
-    # Ctrl-C), there's no broken video left that --skip-done would think is done.
-    if progress is None and cancel is None:
-        res = run(cmd)
-        ok, err = res.returncode == 0, res.stderr
-    else:
-        ok, err = run_watched(cmd, total, progress, cancel)
-    if not ok:
+        # Make it under a temporary name, check it plays, and only then give it
+        # its real name, so a broken file never looks like a finished video.
+        if progress is None and cancel is None:
+            res = run(cmd)
+            ok, err = res.returncode == 0, res.stderr
+        else:
+            ok, err = run_watched(cmd, total, progress, cancel)
+        if not ok:
+            die("The video couldn't be made: " + (err.strip()[-600:] or "the video tool stopped."))
+        wrong = check_video(part)
+        if wrong:
+            die(f"The video didn't come out right ({wrong}). Please try again.")
+        return put_in_place(part, out_path)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
         try:
-            part.unlink()
+            part.unlink()                          # only there if something went wrong
         except OSError:
             pass
-        die("ffmpeg failed:\n" + err[-1500:])
-    part.replace(out_path)
 
 
 def run_watched(cmd, total, progress=None, cancel=None):
