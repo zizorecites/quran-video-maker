@@ -70,7 +70,7 @@ ENGLISH_SIZE = 56
 ARABIC_LINE_GAP = 1.45      # line height, as a multiple of font size
 ENGLISH_LINE_GAP = 1.40
 GAP_BETWEEN = 95            # pixels between the Arabic block and the English block
-BLOCK_CENTER = 0.47         # where the middle of the text sits, 0 = top, 1 = bottom
+BLOCK_CENTER = 0.5          # where the middle of the text sits, 0 = top, 1 = bottom
 MAX_BLOCK_HEIGHT = 0.86     # most of the screen height the text may fill
 ARABIC_MAX_W = 0.88         # share of the screen width the text may use
 ENGLISH_MAX_W = 0.80

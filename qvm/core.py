@@ -102,14 +102,19 @@ DEFAULTS = {
     "arabic_size": 118,
     "english_size": 56,
     "fade": 0.25,
-    "text_position": 0.47,    # where the middle of the text sits: 0 = top, 1 = bottom
+    "text_position": 0.5,     # where the middle of the text sits: 0 = top, 1 = bottom
+    "settings_version": 2,
 }
 
 
 def load_settings():
     s = dict(DEFAULTS)
     try:
-        s.update(json.loads(paths.SETTINGS.read_text(encoding="utf-8")))
+        saved = json.loads(paths.SETTINGS.read_text(encoding="utf-8"))
+        if saved.get("settings_version", 1) < 2:
+            saved.pop("text_position", None)      # back to the middle, once, for everyone
+            saved["settings_version"] = 2
+        s.update(saved)
     except (OSError, ValueError):
         pass
     if s.get("bg_file") and not Path(s["bg_file"]).exists():
@@ -141,7 +146,7 @@ def apply_look(s=None):
     q.ARABIC_SIZE = int(s["arabic_size"])
     q.ENGLISH_SIZE = int(s["english_size"])
     q.FADE = float(s["fade"])
-    q.BLOCK_CENTER = float(s.get("text_position", 0.47))
+    q.BLOCK_CENTER = float(s.get("text_position", 0.5))
 
 
 def set_background(src):
@@ -630,7 +635,8 @@ def words_for(pid, lo, hi):
     return {"arabic": ar, "english": en, "ayah": ay}
 
 
-ECHO_BEST = 50              # the recommended echo: exactly the Audacity sound
+ECHO_AUDACITY = 50          # this much is exactly the numbers in the Audacity windows
+ECHO_BEST = 70              # the recommended echo, picked by ear
 ECHO = {"amount": ECHO_BEST}   # the slider. Not saved: every new video starts at the best one
 
 
@@ -1054,7 +1060,7 @@ def _make(it):
             _step(4, "now", None, 0.0)
             sound = mosque_echo.apply(q.FFMPEG, src, work / "echo.flac", total,
                                       progress=echo_progress, hidden=q.HIDDEN,
-                                      amount=echo / ECHO_BEST)
+                                      amount=echo / ECHO_AUDACITY)
             _step(4, "done", "done")
         for n, kind in enumerate(kinds):
             i = 4 + int(bool(echo)) + n

@@ -813,7 +813,7 @@
   function renderSettings(m) {
     const s = S.settings;
     const slider = (key, min, max, step, fmt) => `<div class="slider"><input type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${s[key]}"><span data-v="${key}">${fmt(s[key])}</span></div>`;
-    const where = (v) => (v < 0.44 ? "higher" : v > 0.5 ? "lower" : "middle");
+    const where = (v) => (v < 0.495 ? "higher" : v > 0.505 ? "lower" : "middle");
     const fm = { arabic_size: (v) => v, english_size: (v) => v, fade: (v) => (+v).toFixed(2) + "s", bg_blur: (v) => v, text_position: where };
     m.innerHTML = `<div class="head"><div><h1>Settings</h1><p>Saved on this computer, used for every video until you change them.</p></div></div>
       <div class="content"><div class="settings"><div>
@@ -851,7 +851,7 @@
     const updatePreview = () => { clearTimeout(previewTimer); previewTimer = setTimeout(() => api("style_preview", { look: look() }).then((src) => (pv.style.backgroundImage = `url(${src})`)), 120); };
     updatePreview();
     $$("input[type=range]", m).forEach((r) => {
-      r.oninput = () => { $(`[data-v=${r.dataset.k}]`, m).textContent = fm[r.dataset.k](r.value); if (r.dataset.k !== "bg_blur") updatePreview(); };
+      r.oninput = () => { if (r.dataset.k === "text_position" && Math.abs(r.value - 0.5) < 0.035) r.value = 0.5; $(`[data-v=${r.dataset.k}]`, m).textContent = fm[r.dataset.k](r.value); if (r.dataset.k !== "bg_blur") updatePreview(); };
       r.onchange = () => api("settings_set", { changes: { [r.dataset.k]: +r.value } }).then(refresh);
     });
     $$("[data-t]", m).forEach((t) => t.onclick = () => api("settings_set", { changes: { [t.dataset.t]: !S.settings[t.dataset.t] } }).then(async () => { await refresh(); renderSettings(m); }));
@@ -859,7 +859,7 @@
     const nb = $("[data-act=nobg]", m);
     if (nb) nb.onclick = () => api("remove_background").then(async () => { await refresh(); renderSettings(m); });
     $("[data-act=out]", m).onclick = () => attempt(() => api("choose_output")).then(async () => { await refresh(); renderSettings(m); });
-    $("[data-act=reset]", m).onclick = () => api("settings_set", { changes: { arabic_size: 118, english_size: 56, fade: 0.25, text_position: 0.47 } }).then(async () => { await refresh(); renderSettings(m); });
+    $("[data-act=reset]", m).onclick = () => api("settings_set", { changes: { arabic_size: 118, english_size: 56, fade: 0.25, text_position: 0.5 } }).then(async () => { await refresh(); renderSettings(m); });
     $("[data-act=tt]", m).onclick = (e) => { e.preventDefault(); api("open_tiktok"); };
   }
 

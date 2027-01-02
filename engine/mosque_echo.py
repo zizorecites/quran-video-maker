@@ -162,6 +162,20 @@ class Compressor:
         return x[:, :n] * 10 ** ((use + self.p["makeup"]) / 20)
 
 
+def one_microphone(ffmpeg, source, hidden):
+    """A "stereo" recording from one microphone has the same voice on both sides."""
+    def level(mix):
+        out = subprocess.run([ffmpeg, "-hide_banner", "-nostats", "-i", str(source), "-map",
+                              "0:a:0", "-af", f"pan=mono|c0={mix},volumedetect", "-f", "null", "-"],
+                             capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", **hidden).stderr
+        m = re.search(r"mean_volume: (-?[\d.]+) dB", out)
+        return float(m.group(1)) if m else None
+
+    same, apart = level("0.5*c0+0.5*c1"), level("0.5*c0-0.5*c1")
+    return same is not None and apart is not None and apart < same - 35
+
+
 def apply(ffmpeg, source, dest, total=None, progress=None, hidden=None, amount=1.0):
     """
     Read the sound of `source` (a recording or a video), add the mosque echo,
@@ -177,6 +191,8 @@ def apply(ffmpeg, source, dest, total=None, progress=None, hidden=None, amount=1
     if not first:
         raise SystemExit("There's no sound in this recording, so the mosque echo can't be added.")
     channels = 1 if re.search(r"\bmono\b|\b1 channels\b", first.group(0)) else 2
+    if channels == 2 and one_microphone(ffmpeg, source, hidden):
+        channels = 1                              # one track, the way Audacity shows it
 
     block = 1 << 19                               # about 12 seconds at a time
     main, back = Reverb(MAIN, channels, block, amount), Reverb(BACK, channels, block, amount)
@@ -229,10 +245,13 @@ def apply(ffmpeg, source, dest, total=None, progress=None, hidden=None, amount=1
     if reader.returncode or writer.returncode or not done:
         raise SystemExit("The mosque echo couldn't be added to this recording.")
 
-    # two tracks together can be too loud and crackle; only then, turn it all down a bit
-    volume = min(1.0, 0.97 / peak if peak else 1.0) / HEADROOM
+    # Two tracks together can be too loud and crackle. Only those loudest moments are
+    # held back; turning everything down made the echo weaker than in Audacity.
+    sound = f"volume={1 / HEADROOM:.6f}:precision=double"
+    if peak > 0.97:
+        sound += ",alimiter=limit=0.97:attack=3:release=60:level=false:latency=true"
     res = subprocess.run([ffmpeg, "-y", "-v", "error", "-i", str(rough),
-                          "-af", f"volume={volume:.6f}:precision=double", "-c:a", "flac",
+                          "-af", sound, "-c:a", "flac",
                           "-sample_fmt", "s32", str(dest)], capture_output=True, **hidden)
     rough.unlink(missing_ok=True)
     if res.returncode:
