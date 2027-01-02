@@ -940,6 +940,9 @@ SCREEN_WORDS = 12           # one breath with this many words or fewer is one sc
 FEW_WORDS = 2               # a screen with only this many looks broken off
 
 
+REAL_STOP = 0.36            # seconds of silence that make a breath
+
+
 def breath_check(db, begin, finish):
     """
     A test for 'did you really stop here?'
@@ -953,13 +956,18 @@ def breath_check(db, begin, finish):
     silence, voice = float(np.percentile(inside, 2)), float(np.percentile(inside, 70))
     limit = silence + 0.4 * (voice - silence)
 
-    def stopped(t):
+    def quiet_for(t):
         near = db[max(0, int((t - 0.5) / HOP)):int((t + 0.5) / HOP)] <= limit
         longest = run = 0
         for quiet in near:
             run = run + 1 if quiet else 0
             longest = max(longest, run)
-        return longest * HOP >= 0.24
+        return longest * HOP
+
+    def stopped(t):
+        # the silence inside a hard letter (the kaf of "أَكۡثَرَهُمۡ") is shorter
+        return quiet_for(t) >= REAL_STOP
+    stopped.quiet_for = quiet_for
     return stopped
 
 
@@ -997,7 +1005,7 @@ def listening_cuts(db, begin, finish, total):
         soft.remove(found)
 
 
-def join_broken_screens(spans, text, stopped, english_for):
+def join_broken_screens(spans, text, stopped, english_for, misheard=()):
     """
     Put back together what was said in one breath.
 
@@ -1016,6 +1024,9 @@ def join_broken_screens(spans, text, stopped, english_for):
             # You only go back after a breath. With no breath here, the same words
             # were just heard on both sides of a cut.
             if not quiet and b[2] - min(a[1], b[1]) < 2 * SCREEN_WORDS:
+                return 4
+            # one word cut in half: "أكثر" before the cut and "أرهم" after it
+            if b[1] == a[2] and b[1] in misheard and stopped.quiet_for(b[0]) < 0.6:
                 return 4
             # a scrap of a repeat that the next screen says again, in full
             if (size(a) <= FEW_WORDS and a[3] and b[0] - a[0] < 3.0
@@ -1048,6 +1059,23 @@ def join_broken_screens(spans, text, stopped, english_for):
             break
         spans[best:best + 2] = [[a[0], min(a[1], b[1]), max(a[2], b[2]), a[3]]]
     return [sp[:3] for sp in spans]
+
+
+def without_made_up(heard):
+    """
+    Whisper fills silence with lines from YouTube ("subscribe to the channel").
+    Left in, the "في" in them gets matched to a real ayah and looks like a repeat.
+    """
+    import listen
+    lines = [["اشتركوا", "في", "القناه"], ["شكرا", "للمشاهده"], ["شكرا", "لكم"],
+             ["ترجمه", "نانسي", "قنقر"], ["لا", "تنسوا", "الاشتراك"]]
+    plain = [listen.plain(h["word"]) for h in heard]
+    drop = {k for k, w in enumerate(plain) if not w}              # "10." and the like
+    for line in lines:
+        for k in range(len(plain) - len(line) + 1):
+            if plain[k:k + len(line)] == line:
+                drop.update(range(k, k + len(line)))
+    return [h for k, h in enumerate(heard) if k not in drop]
 
 
 BLENDS = {"ان", "لن", "من", "عن", "فان", "وان", "ومن", "فمن", "ولن"}
@@ -1189,6 +1217,7 @@ def build_parts_heard(audio, ayahs, arabic, english, db, total, fresh=False,
 
     heard = listen.transcribe(audio, fresh=fresh, has_voice=voice_check(db),
                               breaths=listening_cuts(db, begin, finish, total), total=total, progress=progress)
+    heard = without_made_up(heard)
     text = []                                   # (ayah, word) for the whole range
     for key in ayahs:
         for w in mushaf_arabic(arabic[key]).split():
@@ -1295,7 +1324,10 @@ def build_parts_heard(audio, ayahs, arabic, english, db, total, fresh=False,
             sp[1] = reach + 1
         reach = max(reach, sp[2])
     spans[-1][2] = len(text) - 1
-    spans = join_broken_screens(spans, text, breath_check(db, begin, finish), english_for)
+    misheard = {j for h, j in zip(heard, where) if j is not None and not h.get("two")
+                and listen.alike(listen.plain(h["word"]), listen.plain(text[j][1])) < 0.85}
+    spans = join_broken_screens(spans, text, breath_check(db, begin, finish), english_for,
+                                misheard)
     spans = whole_repeats(spans, text)
 
     finals = {}
