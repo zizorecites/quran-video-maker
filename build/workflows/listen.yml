@@ -1,0 +1,21 @@
+# Checks that recitations are split the way they were recited, with the real
+# listener. Runs for any branch called test-something, or by hand.
+name: Check the listening
+
+on:
+  push:
+    branches: ["test-*"]
+  workflow_dispatch:
+
+jobs:
+  listen:
+    name: Listen to real recitations
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - run: python build/listen_check.py

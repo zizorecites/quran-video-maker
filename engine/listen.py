@@ -222,10 +222,16 @@ def align(heard, text_words):
 
     INF = float("inf")
     NOWHERE = m                     # the state before any word has matched
-    sim = [[alike(H[i], T[j]) for j in range(m)] for i in range(n)]
+    # "أَن يُنَزِّلَ" is said "ayy yunazzila", so that is how it may be written down
+    said = [t[:-1] + T[j + 1][0] if j + 1 < m and len(t) > 1 and t.endswith("ن")
+            and T[j + 1][:1] in tuple("ينمولر") else t for j, t in enumerate(T)]
+    sim = [[max(alike(H[i], T[j]), 0.95 * (H[i] == said[j])) for j in range(m)]
+           for i in range(n)]
     # Whisper sometimes writes two words as one, so also compare each heard
     # word with every pair of words next to each other
-    pair = [[0.0] + [alike(H[i], T[j - 1] + T[j]) for j in range(1, m)] for i in range(n)]
+    pair = [[0.0] + [
+        max(alike(H[i], T[j - 1] + T[j]), alike(H[i], said[j - 1][:-1] + T[j])
+            if said[j - 1] != T[j - 1] else 0.0) for j in range(1, m)] for i in range(n)]
 
     # cost[i][j] = cheapest story for heard words 0..i that ends with heard
     # word i sitting on text word j (or still NOWHERE).

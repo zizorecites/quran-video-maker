@@ -963,6 +963,40 @@ def breath_check(db, begin, finish):
     return stopped
 
 
+def real_breaths(db, begin, finish):
+    """Only the breaths where the voice truly stopped, not where it went soft."""
+    stopped = breath_check(db, begin, finish)
+    return [t for t in strong_breaths(db, begin, finish) if stopped(t)]
+
+
+LISTEN_MAX = 28.0           # seconds the listener can take in at once
+
+
+def listening_cuts(db, begin, finish, total):
+    """
+    Where to cut the recording for listening: at real breaths only.
+
+    Cut in the middle of a breath and a word gets heard on both sides, which
+    looks just like a repeat. Soft spots are only used to break up a stretch
+    that is too long to listen to in one go.
+    """
+    cuts = real_breaths(db, begin, finish)
+    soft = [t for t in strong_breaths(db, begin, finish) if t not in cuts]
+    while True:
+        edges = [0.0] + sorted(cuts) + [total]
+        found = None
+        for s, e in zip(edges, edges[1:]):
+            inside = [t for t in soft if s + 4 < t < e - 4]
+            if e - s > LISTEN_MAX and inside:
+                found = min(inside, key=lambda t: float(
+                    db[max(0, int((t - 0.3) / HOP)):int((t + 0.3) / HOP) + 1].min()))
+                break
+        if found is None:
+            return sorted(cuts)
+        cuts.append(found)
+        soft.remove(found)
+
+
 def join_broken_screens(spans, text, stopped, english_for):
     """
     Put back together what was said in one breath.
@@ -979,9 +1013,15 @@ def join_broken_screens(spans, text, stopped, english_for):
         """How much these two belong together (0 = leave them apart)."""
         quiet = stopped(b[0])
         if b[1] <= a[2]:
-            # a repeat - unless it is just one word heard on both sides of a cut
-            # that was never a breath
-            return 4 if b[1] == a[2] and b[2] > a[2] and not quiet else 0
+            # You only go back after a breath. With no breath here, the same words
+            # were just heard on both sides of a cut.
+            if not quiet and b[2] - min(a[1], b[1]) < 2 * SCREEN_WORDS:
+                return 4
+            # a scrap of a repeat that the next screen says again, in full
+            if (size(a) <= FEW_WORDS and a[3] and b[0] - a[0] < 3.0
+                    and b[1] <= a[1] and b[2] > a[2]):
+                return 4
+            return 0
         if text[a[2]][0] != text[a[2] + 1][0] or b[2] - a[1] + 1 > SCREEN_WORDS:
             return 0
         small = min(size(a), size(b))
@@ -995,6 +1035,10 @@ def join_broken_screens(spans, text, stopped, english_for):
         return 1 if same and same == english_for(b[1], b[2]).strip() else 0
 
     spans = [list(sp) for sp in spans]
+    reach = -1
+    for sp in spans:                # the 4th: does it go back over words already said?
+        sp.append(sp[1] <= reach)
+        reach = max(reach, sp[2])
     while len(spans) > 1:
         # the strongest reason first, and of those the smallest screens
         best = max(range(len(spans) - 1), key=lambda i: (
@@ -1002,7 +1046,30 @@ def join_broken_screens(spans, text, stopped, english_for):
         a, b = spans[best], spans[best + 1]
         if not reason(a, b):
             break
-        spans[best:best + 2] = [[a[0], min(a[1], b[1]), max(a[2], b[2])]]
+        spans[best:best + 2] = [[a[0], min(a[1], b[1]), max(a[2], b[2]), a[3]]]
+    return [sp[:3] for sp in spans]
+
+
+BLENDS = {"ان", "لن", "من", "عن", "فان", "وان", "ومن", "فمن", "ولن"}
+
+
+def whole_repeats(spans, text):
+    """
+    Give a repeat back the little word it starts with.
+
+    "أَن يُنَزِّلَ" is said "ayy-yunazzila": the noon melts into the next letter, and
+    the listener writes only "ينزل". Nobody goes back to just after an أَن, so a
+    repeat that seems to start there really started on it.
+    """
+    import listen
+    reach = -1
+    for sp in spans:
+        lo = sp[1]
+        if 0 < lo <= reach and text[lo - 1][0] == text[lo][0]:
+            before, first = listen.plain(text[lo - 1][1]), listen.plain(text[lo][1])
+            if before in BLENDS and first[:1] in tuple("ينمولر"):
+                sp[1] = lo - 1
+        reach = max(reach, sp[2])
     return spans
 
 
@@ -1118,10 +1185,10 @@ def build_parts_heard(audio, ayahs, arabic, english, db, total, fresh=False,
     import listen
 
     begin, finish = speech_bounds(db, total)
-    cuts = strong_breaths(db, begin, finish)
+    cuts = real_breaths(db, begin, finish)
 
     heard = listen.transcribe(audio, fresh=fresh, has_voice=voice_check(db),
-                              breaths=list(cuts), total=total, progress=progress)
+                              breaths=listening_cuts(db, begin, finish, total), total=total, progress=progress)
     text = []                                   # (ayah, word) for the whole range
     for key in ayahs:
         for w in mushaf_arabic(arabic[key]).split():
@@ -1229,6 +1296,7 @@ def build_parts_heard(audio, ayahs, arabic, english, db, total, fresh=False,
         reach = max(reach, sp[2])
     spans[-1][2] = len(text) - 1
     spans = join_broken_screens(spans, text, breath_check(db, begin, finish), english_for)
+    spans = whole_repeats(spans, text)
 
     finals = {}
     for k, (ay, _) in enumerate(text):
