@@ -936,6 +936,76 @@ def strong_breaths(db, begin, finish):
     return sorted(keep)
 
 
+SCREEN_WORDS = 12           # one breath with this many words or fewer is one screen
+FEW_WORDS = 2               # a screen with only this many looks broken off
+
+
+def breath_check(db, begin, finish):
+    """
+    A test for 'did you really stop here?'
+
+    In slow reciting the voice often goes soft for half a second and comes back.
+    Next to the loud parts that looks like a breath, but you can still hear it.
+    At a real stop the sound falls most of the way to the recording's silence.
+    """
+    import numpy as np
+    inside = db[int(begin / HOP):max(int(begin / HOP) + 10, int(finish / HOP))]
+    silence, voice = float(np.percentile(inside, 2)), float(np.percentile(inside, 70))
+    limit = silence + 0.4 * (voice - silence)
+
+    def stopped(t):
+        near = db[max(0, int((t - 0.5) / HOP)):int((t + 0.5) / HOP)] <= limit
+        longest = run = 0
+        for quiet in near:
+            run = run + 1 if quiet else 0
+            longest = max(longest, run)
+        return longest * HOP >= 0.24
+    return stopped
+
+
+def join_broken_screens(spans, text, stopped, english_for):
+    """
+    Put back together what was said in one breath.
+
+    `spans` are [start, first word, last word]. Two neighbours become one screen
+    when nothing real separates them: no stop in the voice, or one of them is
+    only a word or two. An ayah's end and a repeat always keep their own screen,
+    and a stop mark does too unless a lone word is left hanging.
+    """
+    def size(sp):
+        return sp[2] - sp[1] + 1
+
+    def reason(a, b):
+        """How much these two belong together (0 = leave them apart)."""
+        quiet = stopped(b[0])
+        if b[1] <= a[2]:
+            # a repeat - unless it is just one word heard on both sides of a cut
+            # that was never a breath
+            return 4 if b[1] == a[2] and b[2] > a[2] and not quiet else 0
+        if text[a[2]][0] != text[a[2] + 1][0] or b[2] - a[1] + 1 > SCREEN_WORDS:
+            return 0
+        small = min(size(a), size(b))
+        if has_stop_mark(text[a[2]][1]):
+            return 1 if small == 1 and not quiet else 0
+        if small <= FEW_WORDS:
+            return 3 if not quiet else 2
+        if not quiet:
+            return 2
+        same = english_for(a[1], a[2]).strip()
+        return 1 if same and same == english_for(b[1], b[2]).strip() else 0
+
+    spans = [list(sp) for sp in spans]
+    while len(spans) > 1:
+        # the strongest reason first, and of those the smallest screens
+        best = max(range(len(spans) - 1), key=lambda i: (
+            reason(spans[i], spans[i + 1]), -size(spans[i]) - size(spans[i + 1])))
+        a, b = spans[best], spans[best + 1]
+        if not reason(a, b):
+            break
+        spans[best:best + 2] = [[a[0], min(a[1], b[1]), max(a[2], b[2])]]
+    return spans
+
+
 def voice_check(db):
     """A test for 'is someone reciting between these two times?'"""
     import numpy as np
@@ -1086,7 +1156,9 @@ def build_parts_heard(audio, ayahs, arabic, english, db, total, fresh=False,
             found = cut_between_words(s, e, heard, where, text, db, english_for)
             heard_here = sum(1 for h, j in zip(heard, where)
                              if j is not None and s <= h["start"] < e)
-            if found:
+            if heard_here >= 2 and heard_here <= SCREEN_WORDS:
+                t = None              # slow, but it all fits: one breath, one screen
+            elif found:
                 t, word_cuts[found[0]] = found
             elif heard_here < 2:      # hardly any words heard: go by the sound
                 t = dip_near(db, (s + e) / 2, (e - s) * 0.35,
@@ -1156,6 +1228,7 @@ def build_parts_heard(audio, ayahs, arabic, english, db, total, fresh=False,
             sp[1] = reach + 1
         reach = max(reach, sp[2])
     spans[-1][2] = len(text) - 1
+    spans = join_broken_screens(spans, text, breath_check(db, begin, finish), english_for)
 
     finals = {}
     for k, (ay, _) in enumerate(text):

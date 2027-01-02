@@ -61,8 +61,8 @@ if sys.platform == "darwin":
         bundle_identifier="com.zizorecites.quranvideomaker",
         info_plist={
             "CFBundleDisplayName": NAME,
-            "CFBundleShortVersionString": "1.2.1",
-            "CFBundleVersion": "1.2.1",
+            "CFBundleShortVersionString": "1.2.2",
+            "CFBundleVersion": "1.2.2",
             "NSHighResolutionCapable": True,
             "NSMicrophoneUsageDescription": "To record your recitation. It stays on this Mac.",
             "NSCameraUsageDescription": "To film your recitation. It stays on this Mac.",
