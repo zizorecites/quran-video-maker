@@ -984,7 +984,7 @@ def _make(it):
         _step(0, "now")
         db = q.loudness(src)
         begin, finish = q.speech_bounds(db, total)
-        breaths = q.strong_breaths(db, begin, finish)
+        breaths = q.real_breaths(db, begin, finish)
         _step(0, "done", f"{len(breaths) + 1} parts")
         _step(1, "now", None, 0.0)
         _check()
